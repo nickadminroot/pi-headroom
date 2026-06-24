@@ -83,34 +83,7 @@ export interface SpawnedHeadroomProcess {
 
 // ── Provider types ───────────────────────────────────────────────
 
-export type ManagedProvider =
-  | "openai-codex"
-  | "opencode-go"
-  | "xai"
-  | "github-copilot"
-  | "openai"
-  | "anthropic"
-  | "openrouter"
-  | "deepseek"
-  | "groq"
-  | "together"
-  | "mistral"
-  | "fireworks"
-  | "google"
-  | "google-vertex"
-  | "cerebras"
-  | "nvidia"
-  | "huggingface"
-  | "ant-ling"
-  | "moonshotai"
-  | "moonshotai-cn"
-  | "minimax"
-  | "minimax-cn"
-  | "xiaomi"
-  | "xiaomi-token-plan-cn"
-  | "xiaomi-token-plan-ams"
-  | "xiaomi-token-plan-sgp"
-  | "kimi-coding";
+export type ManagedProvider = "openai-codex" | "opencode-go";
 
 // ── Extension context (minimal interface) ────────────────────────
 

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import { buildHeadroomRetrieveTool } from "../headroom-retrieve.js";
 import { HeadroomSessionRuntime } from "../session-runtime.js";
+import type { ExtensionCtx } from "../types.js";
 
 describe("headroom_retrieve", () => {
   let server: Server;
@@ -50,6 +51,17 @@ describe("headroom_retrieve", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  function makeMockCtx(cwd?: string): ExtensionCtx {
+    return {
+      cwd: cwd ?? "C:\\test",
+      model: undefined,
+      ui: {
+        notify: () => {},
+        setStatus: () => {},
+      },
+    };
+  }
+
   it("retrieves content successfully", async () => {
     const runtime = {
       ensureReady: async () => {},
@@ -58,7 +70,7 @@ describe("headroom_retrieve", () => {
     } as unknown as HeadroomSessionRuntime;
 
     const tool = buildHeadroomRetrieveTool(() => runtime);
-    const result = await tool.execute({ hash: "abc123" }, {});
+    const result = await tool.execute({ hash: "abc123" }, makeMockCtx());
     expect(result).toBe("Retrieved content for abc123");
   });
 
@@ -70,7 +82,7 @@ describe("headroom_retrieve", () => {
     } as unknown as HeadroomSessionRuntime;
 
     const tool = buildHeadroomRetrieveTool(() => runtime);
-    const result = await tool.execute({ hash: "abc123", query: "test query" }, {});
+    const result = await tool.execute({ hash: "abc123", query: "test query" }, makeMockCtx());
     expect(result).toBe("Retrieved content for abc123 with query: test query");
   });
 
@@ -82,7 +94,7 @@ describe("headroom_retrieve", () => {
     } as unknown as HeadroomSessionRuntime;
 
     const tool = buildHeadroomRetrieveTool(() => runtime);
-    const result = await tool.execute({ hash: "not-found" }, {});
+    const result = await tool.execute({ hash: "not-found" }, makeMockCtx());
     expect(result).toContain("not found");
   });
 
@@ -94,7 +106,7 @@ describe("headroom_retrieve", () => {
     } as unknown as HeadroomSessionRuntime;
 
     const tool = buildHeadroomRetrieveTool(() => runtime);
-    const result = await tool.execute({ hash: "error" }, {});
+    const result = await tool.execute({ hash: "error" }, makeMockCtx());
     expect(result).toContain("failed");
   });
 
@@ -106,7 +118,7 @@ describe("headroom_retrieve", () => {
     } as unknown as HeadroomSessionRuntime;
 
     const tool = buildHeadroomRetrieveTool(() => runtime);
-    const result = await tool.execute({}, {});
+    const result = await tool.execute({}, makeMockCtx());
     expect(result).toContain("Missing required parameter");
   });
 });

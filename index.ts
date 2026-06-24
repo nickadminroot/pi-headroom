@@ -9,9 +9,12 @@
  *
  * Each Pi gets exactly one Headroom, started eagerly on session_start.
  * The first request waits for health readiness before sending.
+ *
+ * In this mode, only openai-codex and opencode-go are managed.
+ * Other providers (openai, anthropic, etc.) are not routed through Headroom.
  */
 
-import type { ExtensionAPI, ExtensionCtx, ManagedProvider, ProviderModel } from "./types.js";
+import type { ExtensionAPI, ExtensionCtx, ProviderModel } from "./types.js";
 import {
   HeadroomSessionRuntime,
   canonicalizeWorkspacePath,
@@ -19,7 +22,13 @@ import {
   cleanupOrphanedSessions,
 } from "./session-runtime.js";
 import { getOrCreateSessionRuntime } from "./runtime-state.js";
-import { managedProviderFor, providerIds, registerProvider, routedBaseUrlForModel } from "./provider-registry.js";
+import {
+  managedProviderFor,
+  providerIds,
+  registerProviderWithBaseUrl,
+  routedBaseUrlForModel,
+  isManagedModel,
+} from "./provider-registry.js";
 import { buildHeadroomHeaders, resolveUserId } from "./request-identity.js";
 import { registerHeadroomRetrieveTool } from "./headroom-retrieve.js";
 import { registerCommands } from "./headroom-commands.js";
@@ -30,10 +39,20 @@ const STATUS_SLOT = "pi-headroom";
 
 let currentSessionId = "";
 
+/**
+ * Build a session-scoped ID.
+ *
+ * Uses runtime ID + a monotonic counter so that session switches
+ * within the same Pi process get distinct IDs.
+ */
+let sessionCounter = 0;
+
 function updateSessionId(ctx: ExtensionCtx): void {
-  // Use cwd-based session ID since we don't have direct access to Pi session metadata
   const cwd = ctx.cwd ?? process.cwd();
-  currentSessionId = `pi-${process.pid}-${workspaceComparisonKey(canonicalizeWorkspacePath(cwd))}`;
+  const canonical = canonicalizeWorkspacePath(cwd);
+  const cwdKey = workspaceComparisonKey(canonical);
+  sessionCounter++;
+  currentSessionId = `pi-${process.pid}-${sessionCounter}-${cwdKey}`;
 }
 
 // ── Provider routing ─────────────────────────────────────────────
@@ -54,7 +73,10 @@ async function applyCurrentProviderRouting(
   if (!port) return;
 
   const rootUrl = `http://127.0.0.1:${port}`;
+
+  // Compute the provider-specific base URL (with /backend-api or /v1)
   const baseUrl = routedBaseUrlForModel(provider, rootUrl, model);
+
   const userId = resolveUserId();
 
   const headers = buildHeadroomHeaders({
@@ -63,7 +85,8 @@ async function applyCurrentProviderRouting(
     sessionId: currentSessionId,
   });
 
-  registerProvider(pi, provider, rootUrl, headers);
+  // Register with the correctly computed baseUrl
+  registerProviderWithBaseUrl(pi, provider, baseUrl, headers);
 }
 
 // ── UI helpers ───────────────────────────────────────────────────
@@ -130,19 +153,38 @@ export default async function headroomExtension(
     // Wait for Headroom readiness
     await runtime.ensureReady(cwd);
 
-    // Apply provider routing
+    // Apply provider routing with the model from ctx
     await applyCurrentProviderRouting(pi, ctx, runtime);
 
     updateUiStatus(ctx, runtime);
   });
 
-  // model_select: update routing without restart
+  // model_select: update routing for the new model
   pi.on("model_select", async (event: unknown, ctx: ExtensionCtx) => {
     const modelEvent = event as { model?: ProviderModel };
-    // If runtime is already ready, apply routing for new model
+
+    // If runtime is already ready, apply routing for the new model
+    // Use the model from the event, not from ctx (which may be stale)
     if (runtime.getState() === "ready") {
-      await applyCurrentProviderRouting(pi, ctx, runtime);
+      const model = modelEvent.model ?? ctx.model;
+      const provider = managedProviderFor(model);
+
+      if (provider) {
+        const port = runtime.getPort();
+        if (port) {
+          const rootUrl = `http://127.0.0.1:${port}`;
+          const baseUrl = routedBaseUrlForModel(provider, rootUrl, model);
+          const userId = resolveUserId();
+          const headers = buildHeadroomHeaders({
+            cwd: runtime.getCwd() ?? ctx.cwd ?? process.cwd(),
+            userId,
+            sessionId: currentSessionId,
+          });
+          registerProviderWithBaseUrl(pi, provider, baseUrl, headers);
+        }
+      }
     }
+
     updateUiStatus(ctx, runtime);
   });
 

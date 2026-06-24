@@ -250,6 +250,15 @@ export class HeadroomSessionRuntime {
   ): Promise<void> {
     this.state = "starting";
 
+    // Check restart limiter
+    if (!this.canAutomaticallyRestart()) {
+      this.state = "failed";
+      throw new Error(
+        `Headroom restart limit reached (${this.options.maximumAutomaticRestarts} in ` +
+        `${this.options.restartWindowMs / 60_000} minutes). Use /headroom-restart manually.`,
+      );
+    }
+
     // Resolve command if not cached
     if (!this.command) {
       this.command = await resolveHeadroomCommand();
@@ -266,6 +275,7 @@ export class HeadroomSessionRuntime {
       try {
         const port = await allocateLoopbackPort();
         await this.spawnAndWait(port, canonical, canonicalKey);
+        this.recordAutomaticRestart();
         return; // Success
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
@@ -305,6 +315,19 @@ export class HeadroomSessionRuntime {
     this.currentCwd = canonical;
     this.currentCwdKey = canonicalKey;
 
+    // Write metadata immediately after spawn (before health check)
+    // so orphan scanner can find and kill this process if startup fails
+    const startedAt = new Date().toISOString();
+    writeSessionMetadata(this.runtimeId, {
+      runtimeId: this.runtimeId,
+      piPid: this.ownerPid,
+      headroomPid: spawned.pid,
+      cwd: canonical,
+      port,
+      startedAt,
+      state: "starting",
+    });
+
     // Set up exit handler
     this.child.on("exit", (code, signal) => {
       if (this.expectedExit) return;
@@ -326,34 +349,67 @@ export class HeadroomSessionRuntime {
       this.child = null;
     });
 
-    // Wait for health
-    await waitForHeadroomReady(
-      port,
-      this.child,
-      this.options.startupTimeoutMs,
-      this.options.healthPollInitialDelayMs,
-      this.options.healthPollMaximumDelayMs,
-      logFile,
-    );
+    // Wait for health — if this fails, kill the child process
+    try {
+      await waitForHeadroomReady(
+        port,
+        this.child,
+        this.options.startupTimeoutMs,
+        this.options.healthPollInitialDelayMs,
+        this.options.healthPollMaximumDelayMs,
+        logFile,
+      );
+    } catch (healthError) {
+      // Kill the child process that failed to become healthy
+      const childPid = spawned.pid;
+      this.child = null;
+      this.processInfo = null;
+      this.currentCwd = null;
+      this.currentCwdKey = null;
+      this.state = "failed";
+
+      await terminateProcessTreeWindows(
+        childPid,
+        this.options.gracefulShutdownTimeoutMs,
+      ).catch(() => {});
+
+      // Update metadata to reflect failure
+      try {
+        writeSessionMetadata(this.runtimeId, {
+          runtimeId: this.runtimeId,
+          piPid: this.ownerPid,
+          headroomPid: childPid,
+          cwd: canonical,
+          port,
+          startedAt,
+          state: "failed",
+          error: healthError instanceof Error ? healthError.message : String(healthError),
+        });
+      } catch {
+        // Best-effort
+      }
+
+      throw healthError;
+    }
 
     this.processInfo = {
       pid: spawned.pid,
       port,
       cwd: canonical,
-      startedAt: new Date().toISOString(),
+      startedAt,
       logFile,
     };
 
     this.state = "ready";
 
-    // Write session metadata
+    // Update metadata to ready state
     writeSessionMetadata(this.runtimeId, {
       runtimeId: this.runtimeId,
       piPid: this.ownerPid,
       headroomPid: spawned.pid,
       cwd: canonical,
       port,
-      startedAt: this.processInfo.startedAt,
+      startedAt,
       state: "ready",
     });
   }

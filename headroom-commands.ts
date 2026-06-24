@@ -46,7 +46,7 @@ export function registerCommands(
         lines.push(`Elapsed: starting...`);
         lines.push(`CWD: ${ctx.cwd ?? process.cwd()}`);
       } else if (state === "ready" && info) {
-        lines.push(`Pi PID: ${info.pid}`);
+        lines.push(`Pi PID: ${runtime.ownerPid}`);
         lines.push(`Headroom PID: ${info.pid}`);
         lines.push(`Port: ${info.port}`);
         lines.push(`CWD: ${info.cwd}`);

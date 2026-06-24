@@ -3,6 +3,9 @@
  *
  * Builds the command-line arguments and environment variables
  * for spawning a Headroom process.
+ *
+ * The environment supports both openai-codex and opencode-go
+ * simultaneously, since Headroom can handle both backends.
  */
 
 import { createHash } from "node:crypto";
@@ -38,15 +41,23 @@ export function buildHeadroomArgs(port: number): string[] {
 /**
  * Build the Headroom environment.
  *
- * Sets upstream URLs for OpenCode Go support.
+ * Configures environment for both openai-codex and opencode-go:
+ * - OPENAI_TARGET_API_URL: OpenCode Go upstream
+ * - ANTHROPIC_TARGET_API_URL: OpenCode Go upstream
+ * - HEADROOM_BACKEND: "anthropic" (for opencode-go)
+ *
  * The actual API keys are inherited from the parent Pi process environment.
+ *
+ * Note: openai-codex uses its own OAuth flow through Pi, so we don't
+ * need to set specific env vars for it. The HEADROOM_BACKEND="openai"
+ * for codex is set by Headroom itself when it detects codex traffic.
  */
 export function buildHeadroomEnvironment(
   baseEnv: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   const env = { ...baseEnv };
 
-  // OpenCode Go upstream
+  // OpenCode Go upstream (used for both OPENAI and ANTHROPIC targets)
   const opencodeUpstream =
     process.env.PI_HEADROOM_OPENCODE_GO_UPSTREAM?.trim() ??
     "https://opencode.ai/zen/go";

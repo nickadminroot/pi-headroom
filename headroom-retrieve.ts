@@ -3,13 +3,23 @@
  *
  * Registers the `headroom_retrieve` Pi tool that allows models to
  * retrieve compressed code context from Headroom's Code Graph.
+ *
+ * Note: The actual Pi tool registration API may differ. This module
+ * provides the tool logic. The exact integration depends on the Pi
+ * extension API surface, which should be verified against the real
+ * @earendil-works/pi-coding-agent types.
  */
 
-import type { ExtensionAPI } from "./types.js";
+import type { ExtensionAPI, ExtensionCtx } from "./types.js";
 import type { HeadroomSessionRuntime } from "./session-runtime.js";
+import { canonicalizeWorkspacePath } from "./session-runtime.js";
 
 /**
  * Build the headroom_retrieve tool configuration.
+ *
+ * The execute function receives:
+ * - args: the tool parameters (hash, optional query)
+ * - ctx: the Pi extension context with cwd, ui, model, etc.
  */
 export function buildHeadroomRetrieveTool(
   getRuntime: () => HeadroomSessionRuntime,
@@ -31,8 +41,10 @@ export function buildHeadroomRetrieveTool(
     },
     execute: async (
       args: Record<string, unknown>,
-      _ctx: unknown,
+      ctx: unknown,
     ): Promise<string> => {
+      // Cast ctx to ExtensionCtx — Pi passes the real context here
+      const extensionCtx = ctx as ExtensionCtx;
       const hash = args.hash as string | undefined;
       const query = args.query as string | undefined;
 
@@ -41,10 +53,14 @@ export function buildHeadroomRetrieveTool(
       }
 
       const runtime = getRuntime();
-      const cwd = process.cwd();
 
-      // Ensure Headroom is ready
-      await runtime.ensureReady(cwd);
+      // Use ctx.cwd if available, fallback to process.cwd()
+      // ctx.cwd is the actual Pi working directory
+      const cwd = extensionCtx.cwd ?? process.cwd();
+      const canonicalCwd = canonicalizeWorkspacePath(cwd);
+
+      // Ensure Headroom is ready for this cwd
+      await runtime.ensureReady(canonicalCwd);
 
       const port = runtime.getPort();
       if (!port) {
@@ -73,7 +89,7 @@ export function buildHeadroomRetrieveTool(
         );
 
         if (response.status === 404) {
-          return `Hash ${hash} not found in current Headroom session. The compressed content may not be available in this Code Graph.`;
+          return `Hash ${hash} not found in current Headroom session (cwd: ${canonicalCwd}). The compressed content may not be available in this Code Graph.`;
         }
 
         if (!response.ok) {
@@ -81,8 +97,29 @@ export function buildHeadroomRetrieveTool(
           return `Headroom retrieve failed (HTTP ${response.status}): ${text}`;
         }
 
-        const result = (await response.json()) as { content?: string; text?: string };
-        return result.content ?? result.text ?? JSON.stringify(result);
+        // Parse response — try multiple field names
+        const result = (await response.json()) as Record<string, unknown>;
+
+        // Check common response formats
+        const content =
+          result.content ??
+          result.text ??
+          result.original_content ??
+          result.results;
+
+        if (typeof content === "string") {
+          return content;
+        }
+        if (Array.isArray(content) && content.length > 0) {
+          // If results is an array, join them
+          return content
+            .map((item: unknown) =>
+              typeof item === "string" ? item : JSON.stringify(item),
+            )
+            .join("\n---\n");
+        }
+
+        return JSON.stringify(result);
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           return "Headroom retrieve timed out after 30 seconds.";
