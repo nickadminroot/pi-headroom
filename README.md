@@ -1,11 +1,53 @@
 # @linimin/pi-headroom
 
-A pi extension that routes supported pi providers through local Headroom proxies.
+A pi extension that manages **one Headroom process per Pi process** with auto-start, health polling, and Windows lifecycle management.
+
+## One Headroom process per Pi process
+
+Each launched Pi process automatically spawns exactly one child Headroom process. This child process:
+
+- starts from the current Pi working directory
+- serves the current Pi session
+- uses the Code Graph of the current working directory
+- supports `openai-codex`
+- supports `opencode-go` (with both `anthropic-messages` and `openai-completions` APIs)
+- provides CCR retrieval via the native Pi tool `headroom_retrieve`
+- starts automatically on session start
+- shuts down when Pi shuts down
+- works on Windows
+- listens on a random localhost port on `127.0.0.1`
+- does not use Unix sockets
+- does not use a global shared Headroom
+- does not spawn separate processes per provider
+
+### Architecture
+
+```text
+PowerShell #1
+C:\src\project-a
+└── Pi process
+    └── Headroom process
+        ├── Code Graph: C:\src\project-a
+        ├── openai-codex
+        └── opencode-go
+
+PowerShell #2
+C:\src\project-b-worktree
+└── Pi process
+    └── Headroom process
+        ├── Code Graph: C:\src\project-b-worktree
+        ├── openai-codex
+        └── opencode-go
+```
 
 ## Quickstart
 
 ```bash
-# 1) Install Headroom first
+# 1) Install Headroom
+# Windows:
+irm https://raw.githubusercontent.com/chopratejas/headroom/main/scripts/install.ps1 | iex
+
+# macOS/Linux:
 curl -fsSL https://raw.githubusercontent.com/chopratejas/headroom/main/scripts/install.sh | bash
 
 # 2) Install this pi package
@@ -22,284 +64,78 @@ Then open pi and run:
 
 ## What this extension does
 
-When you choose a supported provider in pi, the extension:
+When you launch Pi:
 
-- overrides that provider's `baseUrl` to a local Headroom proxy,
-- expects one canonical local port per provider,
-- does **not** automatically start, stop, or restart proxies for you,
-- does **not** attach to arbitrary fallback ports,
-- shows proxy status in the pi footer,
-- shows expected ports, URLs, and routing details in `/headroom-status`.
+1. The extension starts a Headroom child process from your current working directory
+2. Headroom builds a Code Graph for that directory
+3. The first request waits for Headroom to be ready (may take ~15 seconds for Code Graph)
+4. Requests are routed through the local Headroom proxy
+5. When Pi closes, Headroom is terminated automatically
 
-The goal is simple: you manage Headroom yourself, and this package cleanly attaches pi to the expected local proxy.
+## Provider support
 
-## Lifecycle model
+### OpenAI Codex
 
-`pi-headroom` is **attach-only**.
+- Routes through `http://127.0.0.1:<port>/backend-api`
+- Uses Pi's standard Codex OAuth flow
+- Streaming works out of the box
 
-That means:
+### OpenCode Go
 
-- you decide whether a proxy should be running,
-- you can start Headroom yourself or use the explicit helper command `/headroom-start`,
-- you stop Headroom yourself,
-- this extension only checks whether the expected proxy is available and routes pi to it.
+- Anthropic models: routes through `http://127.0.0.1:<port>`
+- OpenAI models: routes through `http://127.0.0.1:<port>/v1`
+- Both use a single Headroom process (no restart on provider switch)
 
-If the proxy is not running, the extension tells you which port and URL are expected.
+### Other providers
 
-## Prerequisite
-
-You must install **Headroom** first. This package does **not** install Headroom for you. It expects the `headroom` CLI to be available on `PATH` if you want to start proxies with the CLI yourself.
-
-If Headroom is missing or your proxy is not running, the extension will:
-
-- warn clearly,
-- leave pi otherwise usable,
-- tell you which provider port should be started.
-
-## Install
-
-### 1. Install Headroom
-
-See the official Headroom install docs for your platform. Typical examples:
-
-#### macOS
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/chopratejas/headroom/main/scripts/install.sh | "$(brew --prefix bash)/bin/bash"
-```
-
-#### Linux
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/chopratejas/headroom/main/scripts/install.sh | bash
-```
-
-#### Windows PowerShell
-
-```powershell
-irm https://raw.githubusercontent.com/chopratejas/headroom/main/scripts/install.ps1 | iex
-```
-
-### 2. Install the pi package
-
-```bash
-pi install npm:@linimin/pi-headroom
-```
-
-If pi is already running, reload extensions:
-
-```text
-/reload
-```
-
-A sample `docker-compose.yml` is included in this package root if you want to run Headroom proxies with Docker. A matching `.env.example` is also included for upstream override values.
-
-### 3. Optional: configure Docker env overrides
-
-```bash
-cp .env.example .env
-```
-
-Then edit `.env` if you want to point a provider at a different upstream.
-
-For `github-copilot` in Docker, prefer setting an explicit `GITHUB_COPILOT_TOKEN` or `GITHUB_COPILOT_GITHUB_TOKEN` in `.env`. Docker containers generally cannot reuse your host keychain/session auth the same way local host processes can.
-
-For `github-copilot` on Business seats, prefer starting the proxy through `/headroom-start github-copilot` or otherwise ensure the proxy process has a current `GITHUB_COPILOT_API_TOKEN`. Reusing a host OAuth token through Headroom token exchange can downgrade the available model set for the proxy process.
-
-## Enable / use
-
-1. Open pi.
-2. Select a supported provider/model with `/model`.
-3. If you want traffic to go through Headroom, make sure the matching proxy is running on its expected local port.
-4. Start using the model normally.
-
-If the proxy is not running, pi-headroom falls back to the provider default and tells you what to start if you want Headroom attached.
-
-## Quick verification
-
-Inside pi:
-
-```text
-/headroom-status
-```
-
-You should see:
-
-- the current managed provider,
-- the expected local proxy root URL,
-- the expected routed base URL,
-- the dashboard URL,
-- whether the proxy is currently reachable,
-- whether pi is currently attached to Headroom or falling back to the provider default.
-
-## Supported providers
-
-### OpenAI-style, routed through `/v1`
-
-- `xai`
-- `github-copilot`
-- `openai`
-- `openrouter`
-- `deepseek`
-- `groq`
-- `together`
-- `cerebras`
-- `nvidia`
-- `huggingface`
-- `ant-ling`
-- `moonshotai`
-- `moonshotai-cn`
-- `xiaomi`
-- `xiaomi-token-plan-cn`
-- `xiaomi-token-plan-ams`
-- `xiaomi-token-plan-sgp`
-
-### Anthropic-style, routed through the root URL
-
-- `anthropic`
-- `fireworks`
-- `minimax`
-- `minimax-cn`
-- `kimi-coding`
-- `mistral`
-
-### Gemini / Vertex
-
-- `google`
-- `google-vertex`
-
-## Default local ports
-
-Each provider has one canonical expected local port. If you override a provider port with environment variables, pi-headroom will expect that overridden port instead.
-
-Default ports:
-
-- `xai` → `8787`
-- `github-copilot` → `8788`
-- `openai` → `8789`
-- `anthropic` → `8790`
-- `openrouter` → `8791`
-- `deepseek` → `8792`
-- `groq` → `8793`
-- `together` → `8794`
-- `mistral` → `8795`
-- `fireworks` → `8796`
-- `google` → `8797`
-- `google-vertex` → `8798`
-- `cerebras` → `8799`
-- `nvidia` → `8800`
-- `huggingface` → `8801`
-- `ant-ling` → `8802`
-- `moonshotai` → `8803`
-- `moonshotai-cn` → `8804`
-- `minimax` → `8805`
-- `minimax-cn` → `8806`
-- `xiaomi` → `8807`
-- `xiaomi-token-plan-cn` → `8808`
-- `xiaomi-token-plan-ams` → `8809`
-- `xiaomi-token-plan-sgp` → `8810`
-- `kimi-coding` → `8811`
+All existing providers (OpenAI, Anthropic, Google, xAI, etc.) continue to work through the Headroom proxy.
 
 ## Commands
 
-### `/headroom-status [provider|all]`
+| Command | Description |
+|---------|-------------|
+| `/headroom-status` | Show Headroom process status, port, PID, and log path |
+| `/headroom-restart` | Stop and restart Headroom for the current workspace |
+| `/headroom-stop` | Stop the current Headroom process (auto-restarts on next request) |
+| `/headroom-log` | Show the path to the Headroom log file |
 
-If no provider is passed, it defaults to the provider of the currently selected model.
+## Environment variables
 
-Shows:
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `PI_HEADROOM_COMMAND` | Path to Headroom executable | `headroom` (from PATH) |
+| `PI_HEADROOM_FAIL_OPEN` | If `1`, allow requests without Headroom | `false` |
+| `PI_HEADROOM_USER_ID` | Override user ID sent to Headroom | `USERNAME` env |
+| `PI_HEADROOM_PROJECT_ID` | Optional project ID for Code Graph | (none) |
+| `PI_HEADROOM_OPENCODE_GO_UPSTREAM` | OpenCode Go upstream URL | `https://opencode.ai/zen/go` |
 
-- the current provider,
-- the current model base URL,
-- the expected local proxy root URL,
-- the expected routed base URL,
-- the dashboard URL,
-- observed running/unavailable status.
+## Windows notes
 
-This is the main diagnostic command in attach-only mode.
+- Supports `.exe` and `.cmd` launchers
+- Supports paths with spaces and Cyrillic characters
+- Process tree is terminated via `taskkill /T /F`
+- Orphaned Headroom processes are cleaned up on startup
 
-### `/headroom-start [provider|all]`
+## How startup works
 
-Start Headroom on the canonical configured port for that provider.
+1. On `session_start`, Headroom starts warming up (non-blocking)
+2. On `before_agent_start`, the extension waits for Headroom health readiness
+3. Once ready, provider routing is applied
+4. The request is sent through the Headroom proxy
 
-If no provider is passed, it defaults to the provider of the currently selected model.
+If Headroom takes more than a second to start, the user sees a notification.
 
-This command:
+## Two Pi sessions in one folder
 
-- only uses the provider's configured port,
-- does not choose fallback ports,
-- reports an error if the canonical port is occupied,
-- leaves stop/restart decisions to you.
+This is supported. Each Pi gets its own:
 
-## Footer status
+- Runtime ID
+- Port
+- Headroom PID
+- Process lifecycle
 
-The extension shows a lightweight status line in pi, for example:
+They do not interfere with each other.
 
-```text
-Headroom:openai running | hist saved 33.0M | $83.3 | 36%
-```
+## License
 
-If the expected proxy is not running, you will see something like:
-
-```text
-Headroom:github-copilot unavailable | /headroom-start github-copilot
-```
-
-## Important behavior
-
-- **Supported providers** are routed through Headroom.
-- **Unsupported providers** fall back to normal pi behavior.
-- The extension does not automatically manage proxy lifecycle.
-- There is no automatic stop, restart, recovery, or fallback-port migration.
-- `/headroom-start` is an explicit user-triggered helper, not background lifecycle management.
-- One provider maps to one expected local proxy port.
-- If the expected proxy is unavailable, the extension falls back to the provider default and tells you what should be running and where.
-- Footer perf numbers prefer Headroom Historical Proxy Compression data (`/stats-history` lifetime stats, with `/stats` fallback).
-- GitHub Copilot keeps pi's built-in OAuth flow and re-routes the final base URL through Headroom.
-
-## Useful environment
-
-Common ones:
-
-- `PI_HEADROOM_BIN`
-- `PI_HEADROOM_HOST`
-- `PI_HEADROOM_VERBOSE`
-- `PI_HEADROOM_PROBE_TIMEOUT_MS`
-- `PI_HEADROOM_HEALTH_TTL_MS`
-
-Each provider also has optional port/upstream overrides such as:
-
-- `PI_HEADROOM_OPENAI_PORT`
-- `PI_HEADROOM_OPENAI_UPSTREAM`
-- `PI_HEADROOM_ANTHROPIC_PORT`
-- `PI_HEADROOM_ANTHROPIC_UPSTREAM`
-- `PI_HEADROOM_OPENROUTER_PORT`
-- `PI_HEADROOM_OPENROUTER_UPSTREAM`
-- etc.
-
-## Not covered yet
-
-These pi providers still need more provider-specific handling and are not yet managed by this extension:
-
-- `amazon-bedrock`
-- `azure-openai-responses`
-- `cloudflare-ai-gateway`
-- `cloudflare-workers-ai`
-- `vercel-ai-gateway`
-- `openai-codex`
-- `opencode`
-- `opencode-go`
-- `zai`
-- `zai-coding-cn`
-
-## Package development
-
-Local source layout:
-
-- `index.ts` — main attach-only supervisor logic
-- `provider-registry.ts` — provider registry and routing specs
-
-Install locally during development:
-
-```bash
-pi install /absolute/path/to/pi-headroom
-```
+MIT

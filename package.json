@@ -1,7 +1,7 @@
 {
   "name": "@linimin/pi-headroom",
-  "version": "0.1.0",
-  "description": "Pi package that routes selected providers through local Headroom proxies with auto-start and status UI.",
+  "version": "0.2.0",
+  "description": "Pi extension that manages one Headroom proxy per Pi process with auto-start, health polling, and Windows lifecycle.",
   "type": "module",
   "license": "MIT",
   "author": "linimin",
@@ -10,11 +10,19 @@
   },
   "files": [
     "index.ts",
+    "types.ts",
+    "runtime-state.ts",
+    "session-runtime.ts",
+    "headroom-process.ts",
+    "windows-process.ts",
+    "port-allocation.ts",
+    "request-identity.ts",
+    "headroom-retrieve.ts",
+    "headroom-commands.ts",
+    "proxy-options.ts",
     "provider-registry.ts",
     "README.md",
     "LICENSE",
-    "headroom-provider-supervisor.ts",
-    "headroom-provider-supervisor.README.md",
     "package.json"
   ],
   "keywords": [
@@ -24,6 +32,20 @@
     "pi",
     "llm-proxy"
   ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "cross-spawn": "^7.0.6"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*"
